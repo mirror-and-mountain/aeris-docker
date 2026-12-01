@@ -1,0 +1,13 @@
+x-local-flags: &local-flags
+  AERIS_FEATURE_PROFILE: local
+  AERIS_ORGANIZATIONS_ENABLED: ${AERIS_ORGANIZATIONS_ENABLED:-false}
+  AERIS_USERS_ENABLED: ${AERIS_USERS_ENABLED:-false}
+  AERIS_LOCAL_SITE_CREATION_ENABLED: ${AERIS_LOCAL_SITE_CREATION_ENABLED:-true}
+
+services:
+  portal:
+    environment: *local-flags
+  queue:
+    environment: *local-flags
+  scheduler:
+    environment: *local-flags

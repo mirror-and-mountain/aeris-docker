@@ -1,0 +1,13 @@
+x-hosting-flags: &hosting-flags
+  AERIS_FEATURE_PROFILE: hosting
+  AERIS_ORGANIZATIONS_ENABLED: ${AERIS_ORGANIZATIONS_ENABLED:-true}
+  AERIS_USERS_ENABLED: ${AERIS_USERS_ENABLED:-true}
+  AERIS_LOCAL_SITE_CREATION_ENABLED: ${AERIS_LOCAL_SITE_CREATION_ENABLED:-false}
+
+services:
+  portal:
+    environment: *hosting-flags
+  queue:
+    environment: *hosting-flags
+  scheduler:
+    environment: *hosting-flags
