@@ -11,7 +11,6 @@ x-application: &application
     AERIS_ACCESS_MODE: hosted
   volumes:
     - storage:/data
-    - ./worker-credentials:/run/aeris/worker-credentials:ro
   extra_hosts:
     - "host.docker.internal:host-gateway"
   depends_on:
@@ -33,6 +32,12 @@ services:
   queue:
     <<: *application
     command: ["php", "artisan", "queue:work", "--sleep=3", "--tries=1", "--timeout=180"]
+    healthcheck:
+      disable: true
+
+  bundle-builder:
+    <<: *application
+    command: ["php", "artisan", "queue:work", "database", "--queue=worker-bundles", "--sleep=3", "--tries=1", "--timeout=900"]
     healthcheck:
       disable: true
 

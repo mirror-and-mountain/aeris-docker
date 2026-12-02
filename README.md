@@ -44,19 +44,16 @@ does not contain application code or another Dockerfile.
    ```
 
    For hosting, replace `compose.local.yaml` with `compose.hosting.yaml`.
-   Infrastructure is identical: portal, queue, scheduler and MariaDB.
+   Infrastructure is identical: portal, queue, bundle builder, scheduler and MariaDB.
    Only feature flags differ; `.env` may override them, and saved portal
-   settings take precedence over feature defaults.
+   settings take precedence over feature defaults. Keep `DB_QUEUE_RETRY_AFTER`
+   greater than the bundle builder's 900-second timeout (1200 is the default).
 
 5. Open `https://localhost:8443/management`, accept the local self-signed
    certificate, sign in, and enroll MFA. `AERIS_NAME` defaults to **Aeris**.
    A saved name in portal settings overrides that initial default.
 
-The worker-credentials bind directory is read-only inside all application
-containers at `/run/aeris/worker-credentials`. Put only worker pairing files
-there; exclude private keys from Git and restrict permissions while ensuring
-the container user (UID 33) can read them. Do not mount the Docker socket into
-the portal.
+Do not mount the Docker socket into the portal.
 
 ## Hosting and tunnels
 
@@ -78,12 +75,18 @@ is for local use, not public trust. MariaDB has no published host port.
 
 ## Workers
 
-Follow `mirror-and-mountain/aeris-worker` installation and TLS-pairing instructions.
-Native workers require Go and Docker. Workers may run on this host or elsewhere.
-In Aeris, add the worker URL, bearer token and CA/client-certificate paths under
-**Workers**. A local native worker can be reached from Docker through
-`host.docker.internal`; its certificate must cover that hostname and its listener
-must be reachable from the Docker network. Do not expose a plaintext remote API.
+In **Workers**, create a bundle using a published worker version tag, the target
+host platform and the worker API address reachable from the portal. Download it,
+transfer it securely to the worker host, unpack it and run `./install.sh`.
+The dedicated bundle-builder service builds the bundle from worker source,
+requiring outbound access to GitHub and Go module dependencies. The archive contains private credentials;
+restrict access and remove downloaded copies after installation.
+
+The worker can run on this host or elsewhere. For a worker on the portal's
+Docker host, `host.docker.internal` may be used if the worker listener is
+reachable from the container. Remote hosts need a reachable address and firewall
+rules for the worker API port. The portal manages the worker's TLS trust and
+client identity; no worker certificate paths are needed in `.env`.
 
 ## Upgrade
 
@@ -93,7 +96,7 @@ version. Using the hosting profile as an example:
 ```sh
 docker compose -f compose.yaml -f compose.hosting.yaml pull
 docker compose -f compose.yaml -f compose.hosting.yaml exec portal php artisan down
-docker compose -f compose.yaml -f compose.hosting.yaml stop queue scheduler
+docker compose -f compose.yaml -f compose.hosting.yaml stop queue bundle-builder scheduler
 docker compose -f compose.yaml -f compose.hosting.yaml run --rm portal php artisan migrate --force
 docker compose -f compose.yaml -f compose.hosting.yaml up -d
 docker compose -f compose.yaml -f compose.hosting.yaml exec portal php artisan up
@@ -105,12 +108,13 @@ the old portal.
 
 ## Backups
 
-Preserve `.env` (especially `APP_KEY`), the MariaDB database, the storage volume
-and external worker credentials together. Losing the application key makes
-encrypted worker tokens and SSH private keys unreadable.
+Preserve `.env` (especially `APP_KEY`), the MariaDB database and the storage volume
+together. Losing the application key makes encrypted worker credentials and SSH
+private keys unreadable.
 
-For a consistent snapshot, enter maintenance mode and stop queue/scheduler
-before dumping the database and archiving storage. For example:
+For a consistent snapshot, enter maintenance mode and stop the queue,
+bundle-builder and scheduler services before dumping the database and
+archiving storage. For example:
 
 ```sh
 umask 077
