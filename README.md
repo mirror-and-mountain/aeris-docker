@@ -47,7 +47,13 @@ does not contain application code or another Dockerfile.
    Infrastructure is identical: portal, queue, bundle builder, scheduler and MariaDB.
    Only feature flags differ; `.env` may override them, and saved portal
    settings take precedence over feature defaults. Keep `DB_QUEUE_RETRY_AFTER`
-   greater than the bundle builder's 900-second timeout (1200 is the default).
+   greater than the backup job's 1050-second timeout (1200 is the default).
+
+   The full `up -d` command starts queues and the scheduler automatically.
+   Keep `queue`, `bundle-builder` and `scheduler` running: starting only
+   `portal` is not enough for backups, site tasks or background checks.
+   Use `docker compose -f compose.yaml -f compose.local.yaml ps` to check
+   them (substitute `compose.hosting.yaml` for hosting).
 
 5. Open `https://localhost:8443/management`, accept the local self-signed
    certificate, sign in, and enroll MFA. `AERIS_NAME` defaults to **Aeris**.
