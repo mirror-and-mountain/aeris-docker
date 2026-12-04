@@ -1,0 +1,189 @@
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ConvenienceScriptsTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="aeris-script-tests-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        for name in (".env.example", "compose.yaml", "compose.local.yaml", "compose.hosting.yaml",
+                     "setup.sh", "start.sh", "stop.sh"):
+            shutil.copy2(ROOT / name, self.root / name)
+        shutil.copytree(ROOT / "scripts", self.root / "scripts")
+        binary = self.root / "bin"
+        binary.mkdir()
+        docker = binary / "docker"
+        docker.write_text("""#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+
+args = sys.argv[1:]
+with open(os.environ["DOCKER_TEST_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\\n")
+if "config" in args or args == ["compose", "version"]:
+    if os.environ.get("DOCKER_FAIL_ON") == "validate" and "--quiet" in args:
+        print("Simulated configuration validation failure", file=sys.stderr)
+        sys.exit(42)
+    sys.exit(subprocess.call([os.environ["REAL_DOCKER"], *args]))
+if os.environ.get("DOCKER_FAIL_ON") == "migration" and "migrate" in args:
+    print("Simulated migration failure", file=sys.stderr)
+    sys.exit(42)
+# Runtime commands are recorded, never sent to Docker.
+""")
+        docker.chmod(0o755)
+        self.env = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("AERIS_", "APP_", "DB_", "MARIADB_", "COMPOSE_"))
+        }
+        self.env.update({
+            "PATH": f"{binary}:{os.environ['PATH']}",
+            "REAL_DOCKER": shutil.which("docker"),
+            "DOCKER_TEST_LOG": str(self.root / "docker.log"),
+        })
+
+    def run_script(self, name, answers=None, arguments=(), success=True, extra_env=None):
+        result = subprocess.run(
+            ["bash", str(self.root / name), *arguments],
+            input="\n".join(answers) + "\n" if answers is not None else "",
+            text=True, capture_output=True, cwd="/",
+            env={**self.env, **(extra_env or {})},
+        )
+        if success:
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        else:
+            self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        return result
+
+    def setup_answers(self, **overrides):
+        names = [
+            "mode", "title", "url", "image", "bind", "http", "https",
+            "organizations", "users", "local_sites", "self_service",
+            "provisioning", "onboarding", "social", "local_links", "save", "start",
+        ]
+        return [overrides.get(name, "false" if name == "start" else "") for name in names]
+
+    def settings(self):
+        result = subprocess.run(
+            ["docker", "compose", "--project-directory", str(self.root),
+             "--env-file", str(self.root / ".env"), "-f", "-", "config", "--environment"],
+            input="services:\n  settings:\n    image: scratch\n",
+            text=True, capture_output=True, env=self.env, check=True,
+        )
+        return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+
+    def runtime_calls(self):
+        return [
+            args for args in map(json.loads, (self.root / "docker.log").read_text().splitlines())
+            if "config" not in args and args != ["compose", "version"]
+        ]
+
+    def test_setup_defaults_generate_private_credentials_without_starting(self):
+        result = self.run_script("setup.sh", self.setup_answers())
+        settings = self.settings()
+        self.assertEqual("hosting", settings["AERIS_COMPOSE_MODE"])
+        self.assertEqual("true", settings["AERIS_ORGANIZATIONS_ENABLED"])
+        self.assertEqual("false", settings["AERIS_USERS_ENABLED"])
+        self.assertEqual("false", settings["AERIS_LOCAL_SITE_CREATION_ENABLED"])
+        self.assertEqual(32, len(base64.b64decode(settings["APP_KEY"].removeprefix("base64:"))))
+        self.assertNotEqual(settings["DB_PASSWORD"], settings["MARIADB_ROOT_PASSWORD"])
+        self.assertEqual(0o600, (self.root / ".env").stat().st_mode & 0o777)
+        for key in ("APP_KEY", "DB_PASSWORD", "MARIADB_ROOT_PASSWORD"):
+            self.assertNotIn(settings[key], result.stdout + result.stderr)
+        self.assertEqual([], self.runtime_calls())
+
+    def test_rerun_preserves_secrets_and_unrelated_settings_and_quotes_title(self):
+        self.run_script("setup.sh", self.setup_answers())
+        original = self.settings()
+        with (self.root / ".env").open("a") as env_file:
+            env_file.write('\nCUSTOM_SETTING="keep me"\n')
+        marker = self.root / "must-not-execute"
+        title = f"""Toby's "$5" \\\\ portal $(touch {marker})"""
+        self.run_script("setup.sh", self.setup_answers(title=title))
+        updated = self.settings()
+        self.assertEqual(title, updated["AERIS_NAME"])
+        self.assertEqual(title, updated["APP_NAME"])
+        self.assertEqual(title, updated["MAIL_FROM_NAME"])
+        self.assertEqual("keep me", updated["CUSTOM_SETTING"])
+        self.assertFalse(marker.exists())
+        for key in ("APP_KEY", "DB_PASSWORD", "MARIADB_ROOT_PASSWORD"):
+            self.assertEqual(original[key], updated[key])
+
+    def test_changing_mode_reviews_new_defaults_and_start_stop_use_saved_mode(self):
+        self.run_script("setup.sh", self.setup_answers())
+        self.run_script("setup.sh", self.setup_answers(mode="local", start="true"))
+        settings = self.settings()
+        self.assertEqual("false", settings["AERIS_ORGANIZATIONS_ENABLED"])
+        self.assertEqual("false", settings["AERIS_USERS_ENABLED"])
+        self.assertEqual("true", settings["AERIS_LOCAL_SITE_CREATION_ENABLED"])
+        calls = self.runtime_calls()
+        self.assertEqual(["info"], calls[0])
+        self.assertEqual(["up", "-d", "--wait", "database"], calls[1][-4:])
+        self.assertEqual(["run", "--rm", "portal", "php", "artisan", "migrate", "--force"], calls[2][-7:])
+        self.assertEqual(["up", "-d", "--wait"], calls[3][-3:])
+        for call in calls[1:]:
+            self.assertIn(str(self.root / "compose.local.yaml"), call)
+        self.run_script("stop.sh")
+        self.assertEqual("stop", self.runtime_calls()[-1][-1])
+        self.run_script("start.sh", arguments=("hosting",))
+        self.assertIn(str(self.root / "compose.hosting.yaml"), self.runtime_calls()[-1])
+
+    def test_custom_user_flags_generate_onboarding_token_without_printing_it(self):
+        result = self.run_script("setup.sh", self.setup_answers(
+            users="true", onboarding="true", self_service="false", social="true",
+        ))
+        settings = self.settings()
+        self.assertEqual("true", settings["AERIS_USERS_ENABLED"])
+        self.assertEqual("false", settings["AERIS_USER_ORGANIZATION_CREATION_ENABLED"])
+        token = settings["AERIS_ONBOARDING_API_TOKEN"]
+        self.assertEqual(64, len(token))
+        self.assertNotIn(token, result.stdout + result.stderr)
+        self.assertIn("social provider", result.stdout)
+
+    def test_cancel_eof_and_invalid_flags_do_not_change_configuration(self):
+        self.run_script("setup.sh", answers=[], success=False)
+        self.assertFalse((self.root / ".env").exists())
+        self.run_script("setup.sh", self.setup_answers())
+        original = (self.root / ".env").read_bytes()
+        self.run_script("setup.sh", self.setup_answers(save="false")[:-1])
+        self.assertEqual(original, (self.root / ".env").read_bytes())
+        self.run_script("setup.sh", self.setup_answers(onboarding="true"), success=False)
+        self.assertEqual(original, (self.root / ".env").read_bytes())
+
+    def test_validation_failure_preserves_existing_file_and_cleans_temporary_files(self):
+        self.run_script("setup.sh", self.setup_answers())
+        original = (self.root / ".env").read_bytes()
+        self.run_script("setup.sh", self.setup_answers(title="Not saved"), success=False,
+                        extra_env={"DOCKER_FAIL_ON": "validate"})
+        self.assertEqual(original, (self.root / ".env").read_bytes())
+        self.assertEqual([], list(self.root.glob(".env.setup.*")))
+
+    def test_failed_migration_does_not_start_application_services(self):
+        self.run_script("setup.sh", self.setup_answers())
+        result = self.run_script("start.sh", success=False, extra_env={"DOCKER_FAIL_ON": "migration"})
+        calls = self.runtime_calls()
+        self.assertEqual(3, len(calls))
+        self.assertIn("migrate", calls[-1])
+        self.assertIn("No volumes were removed", result.stderr)
+
+    def test_start_requires_setup_and_rejects_unknown_mode(self):
+        self.run_script("start.sh", success=False)
+        self.assertEqual([], self.runtime_calls())
+        self.run_script("setup.sh", self.setup_answers())
+        self.run_script("start.sh", arguments=("unknown",), success=False)
+        self.assertEqual([], self.runtime_calls())
+
+
+if __name__ == "__main__":
+    unittest.main()

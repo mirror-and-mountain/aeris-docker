@@ -12,7 +12,75 @@ does not contain application code or another Dockerfile.
 > these download-based instructions work. Scaffolding this repository does
 > not publish an image.
 
+## Custom application images
+
+If you created a customized portal with
+`composer create-project mirror-and-mountain/aeris`, push that project,
+including its bundled `.github/workflows/image.yaml` and resolved
+`composer.lock`, to your own GitHub repository with Actions enabled. Pushing
+a version tag such as `v1.0.0` builds and publishes the application image to
+that repository's GHCR package:
+
+```dotenv
+AERIS_IMAGE=ghcr.io/your-org/your-portal:1.0.0
+```
+
+Use your lowercase GitHub owner/repository and the published version. Select
+this image during `./setup.sh` or change `AERIS_IMAGE` in this kit's `.env`;
+the upstream default image does not include your application customizations.
+For an existing installation, follow the upgrade procedure below.
+
+Publishing uses the application repository's automatic `GITHUB_TOKEN`; its
+repository/organization policies must allow package publishing. New GHCR
+packages are private by default. Make yours public, or run
+`docker login ghcr.io` on the deployment host with an account/token authorized
+to pull it (`read:packages` for a classic personal access token). No GitHub
+credentials belong in this kit's `.env`.
+
 ## Install
+
+### Guided setup
+
+With Bash, Docker and a recent Compose v2 plugin installed, run:
+
+```sh
+./setup.sh
+```
+
+The guide selects `local` or `hosting` features, the site title, HTTPS URL,
+image, bind address/ports and feature flags, then offers **Start now?**.
+It saves the profile as `AERIS_COMPOSE_MODE` in a private `.env` file.
+OpenSSL is required to generate missing application/database credentials.
+Existing credentials and unrelated environment settings are preserved on reruns;
+changing mode resets the feature defaults for review. The scripts never execute
+`.env` as shell code.
+
+```sh
+./start.sh
+./stop.sh
+```
+
+These work from any directory and use the saved mode; an optional `local` or
+`hosting` argument overrides it for that invocation. Start waits for MariaDB,
+runs migrations, and starts the full stack (including both queues and the
+scheduler), waiting for health checks. Images are pulled automatically if
+missing; upgrades still require the maintenance procedure below. Stop retains
+containers and volumes; it never deletes site/database data.
+
+On the first start, follow the printed command to create a management account.
+Saved portal branding and feature settings take precedence over `.env` defaults.
+Social provider credentials and proxy trust still need manual configuration
+when applicable. For hosting, configure the canonical HTTPS origin and a TLS
+proxy/tunnel as described below.
+
+Script tests use Python 3 and Compose configuration parsing, with all Docker
+runtime commands stubbed so no containers are started or stopped:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+### Manual setup
 
 1. Install Docker with the Compose plugin, clone/download this repository, and
    copy `.env.example` to `.env`. Keep `.env` private.
@@ -44,6 +112,11 @@ does not contain application code or another Dockerfile.
    ```
 
    For hosting, replace `compose.local.yaml` with `compose.hosting.yaml`.
+   Hosting enables organization management but disables the customer-user portal
+   and local site creation by default. To enable customer accounts, set
+   `AERIS_USERS_ENABLED=true` in `.env` (organizations must also be enabled).
+   Self-registration and user-created organizations are controlled separately by
+   `AERIS_USER_ORGANIZATION_CREATION_ENABLED` when the customer-user portal is enabled.
    Infrastructure is identical: portal, queue, bundle builder, scheduler and MariaDB.
    Only feature flags differ; `.env` may override them, and saved portal
    settings take precedence over feature defaults. Keep `DB_QUEUE_RETRY_AFTER`
