@@ -70,7 +70,7 @@ generate_secret() {
 printf 'Aeris guided setup\nExisting credentials and unrelated settings will be preserved.\n\n'
 PREVIOUS_MODE=$(setting AERIS_COMPOSE_MODE hosting)
 while true; do
-    ask 'Feature mode (local/hosting)' "$PREVIOUS_MODE"
+    ask 'Compose mode (local/hosting)' "$PREVIOUS_MODE"
     case "$ANSWER" in
         local|hosting) MODE=$ANSWER; break ;;
         *) printf 'Choose local or hosting. Both use HTTPS and management authentication.\n' ;;
@@ -101,27 +101,6 @@ while true; do
     printf 'HTTP and HTTPS ports must be different.\n'
 done
 
-printf '\nReview feature flags. Saved portal settings can override these defaults.\n'
-ORG_DEFAULT=false
-LOCAL_DEFAULT=true
-if [[ "$MODE" == hosting ]]; then
-    ORG_DEFAULT=true
-    LOCAL_DEFAULT=false
-fi
-feature_default() {
-    if [[ "$MODE" == "$PREVIOUS_MODE" ]]; then
-        setting "$1" "$2"
-    else
-        printf '%s' "$2"
-    fi
-}
-ask_bool 'Organization management' "$(feature_default AERIS_ORGANIZATIONS_ENABLED "$ORG_DEFAULT")"
-ORGANIZATIONS=$ANSWER
-ask_bool 'Site creation outside organizations' "$(feature_default AERIS_LOCAL_SITE_CREATION_ENABLED "$LOCAL_DEFAULT")"
-LOCAL_SITES=$ANSWER
-ask_bool 'Show worker-local site links (only when browsers can reach the worker host)' "$(feature_default AERIS_ALLOW_LOCAL_SITE_LINKS false)"
-LOCAL_LINKS=$ANSWER
-
 printf '\nMode: %s\nTitle: %s\nURL: %s\nImage: %s\n' "$MODE" "$TITLE" "$URL" "$IMAGE"
 ask_bool 'Save configuration?' true
 [[ "$ANSWER" == true ]] || { printf 'Setup cancelled; no configuration changed.\n'; exit 0; }
@@ -143,9 +122,6 @@ write_setting AERIS_IMAGE "$IMAGE"
 write_setting AERIS_BIND_ADDRESS "$BIND"
 write_setting AERIS_HTTP_PORT "$HTTP_PORT"
 write_setting AERIS_HTTPS_PORT "$HTTPS_PORT"
-write_setting AERIS_ORGANIZATIONS_ENABLED "$ORGANIZATIONS"
-write_setting AERIS_LOCAL_SITE_CREATION_ENABLED "$LOCAL_SITES"
-write_setting AERIS_ALLOW_LOCAL_SITE_LINKS "$LOCAL_LINKS"
 KEY=$(setting APP_KEY)
 DB_PASSWORD=$(setting DB_PASSWORD)
 ROOT_PASSWORD=$(setting MARIADB_ROOT_PASSWORD)

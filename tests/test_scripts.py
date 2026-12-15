@@ -69,7 +69,7 @@ if os.environ.get("DOCKER_FAIL_ON") == "migration" and "migrate" in args:
     def setup_answers(self, **overrides):
         names = [
             "mode", "title", "url", "image", "bind", "http", "https",
-            "organizations", "local_sites", "local_links", "save", "start",
+            "save", "start",
         ]
         return [overrides.get(name, "false" if name == "start" else "") for name in names]
 
@@ -92,8 +92,8 @@ if os.environ.get("DOCKER_FAIL_ON") == "migration" and "migrate" in args:
         result = self.run_script("setup.sh", self.setup_answers())
         settings = self.settings()
         self.assertEqual("hosting", settings["AERIS_COMPOSE_MODE"])
-        self.assertEqual("true", settings["AERIS_ORGANIZATIONS_ENABLED"])
-        self.assertEqual("false", settings["AERIS_LOCAL_SITE_CREATION_ENABLED"])
+        self.assertNotIn("AERIS_ORGANIZATIONS_ENABLED", settings)
+        self.assertNotIn("AERIS_LOCAL_SITE_CREATION_ENABLED", settings)
         self.assertEqual(32, len(base64.b64decode(settings["APP_KEY"].removeprefix("base64:"))))
         self.assertNotEqual(settings["DB_PASSWORD"], settings["MARIADB_ROOT_PASSWORD"])
         self.assertEqual(0o600, (self.root / ".env").stat().st_mode & 0o777)
@@ -118,12 +118,10 @@ if os.environ.get("DOCKER_FAIL_ON") == "migration" and "migrate" in args:
         for key in ("APP_KEY", "DB_PASSWORD", "MARIADB_ROOT_PASSWORD"):
             self.assertEqual(original[key], updated[key])
 
-    def test_changing_mode_reviews_new_defaults_and_start_stop_use_saved_mode(self):
+    def test_changing_mode_and_start_stop_use_saved_mode(self):
         self.run_script("setup.sh", self.setup_answers())
         self.run_script("setup.sh", self.setup_answers(mode="local", start="true"))
-        settings = self.settings()
-        self.assertEqual("false", settings["AERIS_ORGANIZATIONS_ENABLED"])
-        self.assertEqual("true", settings["AERIS_LOCAL_SITE_CREATION_ENABLED"])
+        self.assertEqual("local", self.settings()["AERIS_COMPOSE_MODE"])
         calls = self.runtime_calls()
         self.assertEqual(["info"], calls[0])
         self.assertEqual(["up", "-d", "--wait", "database"], calls[1][-4:])
