@@ -17,6 +17,6 @@ printf 'Starting Aeris (%s)...\n' "$MODE"
 compose up -d --wait database
 compose run --rm portal php artisan migrate --force
 compose up -d --wait
-printf '\nAeris is running at %s/management\n' "$(setting APP_URL https://localhost:8443)"
+printf '\nAeris is running at %s/login\n' "$(setting APP_URL https://localhost:8443)"
 printf 'For a new installation, create your management account:\n'
 printf '  docker compose --project-directory "%s" --env-file "%s" -f "%s/compose.yaml" -f "%s/compose.%s.yaml" exec portal php artisan aeris:user\n' "$ROOT" "$ENV_FILE" "$ROOT" "$ROOT" "$MODE"

@@ -13,8 +13,8 @@ With Bash, OpenSSL, Docker and Compose v2:
 ./start.sh
 ```
 
-Read the [complete installation, hosting, upgrade and
-backup guide](https://github.com/mirror-and-mountain/aeris-docs/blob/main/deployment/docker.md) and
+Follow [Install Aeris](https://github.com/mirror-and-mountain/aeris-docs/blob/main/deployment/install.md) and
+[Update Aeris](https://github.com/mirror-and-mountain/aeris-docs/blob/main/deployment/update.md), or start at the
 [documentation index](https://github.com/mirror-and-mountain/aeris-docs). The prospective repository
 `https://github.com/mirror-and-mountain/aeris-docs` is not yet published.
 
