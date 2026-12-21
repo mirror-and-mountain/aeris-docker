@@ -132,7 +132,7 @@ ROOT_PASSWORD=$(setting MARIADB_ROOT_PASSWORD)
 write_setting APP_KEY "$KEY"
 write_setting DB_PASSWORD "$DB_PASSWORD"
 write_setting MARIADB_ROOT_PASSWORD "$ROOT_PASSWORD"
-docker compose --project-directory "$ROOT" --env-file "$TEMP_ENV" \
+AERIS_COMPOSE_ENV_FILE="$TEMP_ENV" docker compose --project-directory "$ROOT" --env-file "$TEMP_ENV" \
     -f "$ROOT/compose.yaml" -f "$ROOT/compose.$MODE.yaml" config --no-env-resolution --quiet
 mv -- "$TEMP_ENV" "$ENV_FILE"
 TEMP_ENV=''

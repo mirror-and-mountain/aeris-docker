@@ -36,10 +36,25 @@ if "config" in args or args == ["compose", "version"]:
     if os.environ.get("DOCKER_FAIL_ON") == "validate" and "--quiet" in args:
         print("Simulated configuration validation failure", file=sys.stderr)
         sys.exit(42)
+    if os.environ.get("DOCKER_REQUIRE_SERVICE_ENV") and "--quiet" in args:
+        env_file = os.environ.get("AERIS_COMPOSE_ENV_FILE", os.path.join(
+            args[args.index("--project-directory") + 1], ".env"))
+        if not os.path.isfile(env_file):
+            print("Service env_file is missing", file=sys.stderr)
+            sys.exit(42)
+        args.remove("--no-env-resolution")
     sys.exit(subprocess.call([os.environ["REAL_DOCKER"], *args]))
 if os.environ.get("DOCKER_FAIL_ON") == "migration" and "migrate" in args:
     print("Simulated migration failure", file=sys.stderr)
     sys.exit(42)
+if "up" in args and "--wait" in args and args[-1] not in ("database", "portal"):
+    print("Background service has no healthcheck configured", file=sys.stderr)
+    sys.exit(42)
+if "ps" in args and "--quiet" in args:
+    print(args[-1] + "-container")
+if args[:2] == ["inspect", "--format"]:
+    failed = os.environ.get("DOCKER_FAIL_ON") == "scheduler-exited" and args[-1] == "scheduler-container"
+    print("exited" if failed else "running")
 # Runtime commands are recorded, never sent to Docker.
 """)
         docker.chmod(0o755)
@@ -89,7 +104,8 @@ if os.environ.get("DOCKER_FAIL_ON") == "migration" and "migrate" in args:
         ]
 
     def test_setup_defaults_generate_private_credentials_without_starting(self):
-        result = self.run_script("setup.sh", self.setup_answers())
+        result = self.run_script("setup.sh", self.setup_answers(),
+                                 extra_env={"DOCKER_REQUIRE_SERVICE_ENV": "true"})
         settings = self.settings()
         self.assertEqual("hosting", settings["AERIS_COMPOSE_MODE"])
         self.assertNotIn("AERIS_ORGANIZATIONS_ENABLED", settings)
@@ -126,13 +142,19 @@ if os.environ.get("DOCKER_FAIL_ON") == "migration" and "migrate" in args:
         self.assertEqual(["info"], calls[0])
         self.assertEqual(["up", "-d", "--wait", "database"], calls[1][-4:])
         self.assertEqual(["run", "--rm", "portal", "php", "artisan", "migrate", "--force"], calls[2][-7:])
-        self.assertEqual(["up", "-d", "--wait"], calls[3][-3:])
+        self.assertEqual(["up", "-d", "--wait", "portal"], calls[3][-4:])
+        self.assertEqual(["up", "-d", "queue", "bundle-builder", "scheduler"], calls[4][-5:])
         for call in calls[1:]:
+            if call[0] != "compose":
+                continue
             self.assertIn(str(self.root / "compose.local.yaml"), call)
         self.run_script("stop.sh")
         self.assertEqual("stop", self.runtime_calls()[-1][-1])
+        previous_calls = len(self.runtime_calls())
         self.run_script("start.sh", arguments=("hosting",))
-        self.assertIn(str(self.root / "compose.hosting.yaml"), self.runtime_calls()[-1])
+        for call in self.runtime_calls()[previous_calls:]:
+            if call[0] == "compose":
+                self.assertIn(str(self.root / "compose.hosting.yaml"), call)
 
     def test_cancel_eof_and_invalid_flags_do_not_change_configuration(self):
         self.run_script("setup.sh", answers=[], success=False)
@@ -150,6 +172,12 @@ if os.environ.get("DOCKER_FAIL_ON") == "migration" and "migrate" in args:
         self.assertEqual(original, (self.root / ".env").read_bytes())
         self.assertEqual([], list(self.root.glob(".env.setup.*")))
 
+    def test_validation_failure_on_first_setup_does_not_create_env(self):
+        self.run_script("setup.sh", self.setup_answers(), success=False,
+                        extra_env={"DOCKER_FAIL_ON": "validate"})
+        self.assertFalse((self.root / ".env").exists())
+        self.assertEqual([], list(self.root.glob(".env.setup.*")))
+
     def test_failed_migration_does_not_start_application_services(self):
         self.run_script("setup.sh", self.setup_answers())
         result = self.run_script("start.sh", success=False, extra_env={"DOCKER_FAIL_ON": "migration"})
@@ -157,6 +185,13 @@ if os.environ.get("DOCKER_FAIL_ON") == "migration" and "migrate" in args:
         self.assertEqual(3, len(calls))
         self.assertIn("migrate", calls[-1])
         self.assertIn("No volumes were removed", result.stderr)
+
+    def test_start_rejects_an_exited_background_service(self):
+        self.run_script("setup.sh", self.setup_answers())
+        result = self.run_script("start.sh", success=False,
+                                 extra_env={"DOCKER_FAIL_ON": "scheduler-exited"})
+        self.assertIn("scheduler is exited", result.stderr)
+        self.assertNotIn("Aeris is running at", result.stdout)
 
     def test_start_requires_setup_and_rejects_unknown_mode(self):
         self.run_script("start.sh", success=False)

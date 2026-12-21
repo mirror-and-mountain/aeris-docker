@@ -1,7 +1,7 @@
 x-application: &application
   image: ${AERIS_IMAGE:-ghcr.io/mirror-and-mountain/aeris:1.0.0}
   restart: unless-stopped
-  env_file: .env
+  env_file: ${AERIS_COMPOSE_ENV_FILE:-.env}
   environment:
     DB_CONNECTION: mariadb
     DB_HOST: database
