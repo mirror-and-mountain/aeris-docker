@@ -200,6 +200,21 @@ if args[:2] == ["inspect", "--format"]:
         self.run_script("start.sh", arguments=("unknown",), success=False)
         self.assertEqual([], self.runtime_calls())
 
+    def test_private_https_installer_rejects_unsafe_listener_input_before_docker(self):
+        for arguments, message in (
+            (("dns", "https://aeris.example.com", "10.42.0.1"), "lowercase DNS hostname"),
+            (("proxy", "aeris.example.com", "0.0.0.0", "10.42.0.0/24", "ops@example.com"),
+             "private IPv4 address"),
+            (("proxy", "aeris.example.com", "10.42.0.1", "0.0.0.0/0", "ops@example.com"),
+             "private IPv4 CIDR"),
+            (("proxy", "aeris.example.com", "10.42.0.1", "10.42.0.0/24", "ops@example.com", "65536"),
+             "HTTP port must be between"),
+        ):
+            with self.subTest(arguments=arguments):
+                result = self.run_script("scripts/install-private-https.sh", arguments=arguments, success=False)
+                self.assertIn(message, result.stderr)
+        self.assertFalse((self.root / "docker.log").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

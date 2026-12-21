@@ -1,0 +1,24 @@
+name: aeris-private-https
+
+services:
+  proxy:
+    image: nginx:1.30-alpine
+    restart: unless-stopped
+    network_mode: host
+    command: ["nginx", "-c", "/etc/nginx/private-https.conf", "-g", "daemon off;"]
+    environment:
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+      NGINX_ENVSUBST_FILTER: '^AERIS_PRIVATE_HTTPS_'
+      AERIS_PRIVATE_HTTPS_HOST: ${AERIS_PRIVATE_HTTPS_HOST:?Set the Aeris hostname}
+      AERIS_PRIVATE_HTTPS_ADDRESS: ${AERIS_PRIVATE_HTTPS_ADDRESS:?Set the Aeris private IPv4 address}
+      AERIS_PRIVATE_HTTPS_SUBNET: ${AERIS_PRIVATE_HTTPS_SUBNET:?Set the worker subnet}
+      AERIS_PRIVATE_HTTPS_UPSTREAM_PORT: ${AERIS_PRIVATE_HTTPS_UPSTREAM_PORT:-8080}
+    volumes:
+      - ./private-https.conf.template:/etc/nginx/templates/private-https.conf.template:ro
+      - /etc/letsencrypt/live/aeris-private-https:/etc/letsencrypt/live/aeris-private-https:ro
+      - /etc/letsencrypt/archive/aeris-private-https:/etc/letsencrypt/archive/aeris-private-https:ro
+    healthcheck:
+      test: ["CMD", "nginx", "-t", "-c", "/etc/nginx/private-https.conf"]
+      interval: 3s
+      timeout: 2s
+      retries: 5

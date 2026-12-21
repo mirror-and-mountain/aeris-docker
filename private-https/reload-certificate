@@ -1,0 +1,9 @@
+#!/bin/sh
+
+set -eu
+
+[ "${RENEWED_LINEAGE:-}" = /etc/letsencrypt/live/aeris-private-https ] || exit 0
+
+cd /etc/aeris-private-https
+docker compose -p aeris-private-https exec -T proxy nginx -t -c /etc/nginx/private-https.conf
+docker compose -p aeris-private-https exec -T proxy nginx -s reload -c /etc/nginx/private-https.conf

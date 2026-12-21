@@ -22,6 +22,14 @@ Follow [Install Aeris](https://github.com/mirror-and-mountain/aeris-docs/blob/ma
 [documentation index](https://github.com/mirror-and-mountain/aeris-docs). The prospective repository
 `https://github.com/mirror-and-mountain/aeris-docs` is not yet published.
 
+## Private HTTPS for automatic worker provisioning
+
+Follow [Set up automatic worker provisioning](https://github.com/mirror-and-mountain/aeris-docs/blob/main/deployment/worker-auto-provisioning.md#step-7a--set-up-private-https-for-worker-bootstrap)
+to run `scripts/install-private-https.sh` on Ubuntu. The opt-in setup uses
+Certbot with a zone-scoped Cloudflare DNS token, binds the bundle listener to
+the Aeris server's private address, and reloads it when the certificate
+renews. It does not modify the main Compose stack or the Cloudflare tunnel.
+
 ## Test
 
 ```sh
