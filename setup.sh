@@ -101,7 +101,34 @@ while true; do
     printf 'HTTP and HTTPS ports must be different.\n'
 done
 
+printf '\nSite analytics runs Umami behind its own public HTTPS hostname, for example\n'
+printf 'https://analytics.example.com routed by the same tunnel/proxy to the analytics port.\n'
+ask_bool 'Enable site analytics?' "$(setting AERIS_ANALYTICS_ENABLED false)"
+ANALYTICS=$ANSWER
+ANALYTICS_URL=$(setting AERIS_ANALYTICS_PUBLIC_URL)
+ANALYTICS_PORT=$(setting AERIS_ANALYTICS_PORT 8090)
+if [[ "$ANALYTICS" == true ]]; then
+    while true; do
+        ask 'Public analytics HTTPS URL (hostname only)' "$ANALYTICS_URL"
+        ANSWER=${ANSWER%/}
+        if [[ "$ANSWER" =~ ^https://[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$ ]] \
+            && [[ ! "$ANSWER" =~ ^https://[0-9.]+$ ]] \
+            && [[ "$(printf '%s' "$ANSWER" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$URL" | tr '[:upper:]' '[:lower:]')" ]]; then
+            ANALYTICS_URL=$ANSWER
+            break
+        fi
+        printf 'Enter an HTTPS hostname without a port or path, different from the portal URL.\n'
+    done
+    while true; do
+        ask_port 'Analytics port' "$ANALYTICS_PORT"
+        ANALYTICS_PORT=$ANSWER
+        [[ $((10#$ANALYTICS_PORT)) -ne $((10#$HTTP_PORT)) && $((10#$ANALYTICS_PORT)) -ne $((10#$HTTPS_PORT)) ]] && break
+        printf 'The analytics port must differ from the HTTP and HTTPS ports.\n'
+    done
+fi
+
 printf '\nMode: %s\nTitle: %s\nURL: %s\nImage: %s\n' "$MODE" "$TITLE" "$URL" "$IMAGE"
+[[ "$ANALYTICS" != true ]] || printf 'Analytics: %s (port %s)\n' "$ANALYTICS_URL" "$ANALYTICS_PORT"
 ask_bool 'Save configuration?' true
 [[ "$ANSWER" == true ]] || { printf 'Setup cancelled; no configuration changed.\n'; exit 0; }
 
@@ -132,8 +159,22 @@ ROOT_PASSWORD=$(setting MARIADB_ROOT_PASSWORD)
 write_setting APP_KEY "$KEY"
 write_setting DB_PASSWORD "$DB_PASSWORD"
 write_setting MARIADB_ROOT_PASSWORD "$ROOT_PASSWORD"
+write_setting AERIS_ANALYTICS_ENABLED "$ANALYTICS"
+write_setting AERIS_ANALYTICS_PUBLIC_URL "$ANALYTICS_URL"
+write_setting AERIS_ANALYTICS_PORT "$ANALYTICS_PORT"
+if [[ "$ANALYTICS" == true ]]; then
+    write_setting AERIS_ANALYTICS_URL http://analytics:3000
+else
+    write_setting AERIS_ANALYTICS_URL ''
+fi
+# Analytics secrets are always present so Compose can interpolate the optional services.
+for key in ANALYTICS_DB_PASSWORD ANALYTICS_APP_SECRET AERIS_ANALYTICS_PASSWORD; do
+    value=$(setting "$key")
+    [[ -n "$value" ]] || value=$(generate_secret password)
+    write_setting "$key" "$value"
+done
 AERIS_COMPOSE_ENV_FILE="$TEMP_ENV" docker compose --project-directory "$ROOT" --env-file "$TEMP_ENV" \
-    -f "$ROOT/compose.yaml" -f "$ROOT/compose.$MODE.yaml" config --no-env-resolution --quiet
+    -f "$ROOT/compose.yaml" -f "$ROOT/compose.$MODE.yaml" --profile analytics config --no-env-resolution --quiet
 mv -- "$TEMP_ENV" "$ENV_FILE"
 TEMP_ENV=''
 chmod 600 "$ENV_FILE"

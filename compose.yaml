@@ -7,6 +7,8 @@ x-application: &application
     DB_HOST: database
     DB_PORT: "3306"
     MARIADB_ROOT_PASSWORD: ""
+    ANALYTICS_DB_PASSWORD: ""
+    ANALYTICS_APP_SECRET: ""
     AERIS_STORAGE_PATH: /data/storage
     AERIS_ACCESS_MODE: hosted
   volumes:
@@ -63,6 +65,66 @@ services:
       timeout: 5s
       retries: 30
 
+  # Optional Umami site analytics; scripts enable this profile when AERIS_ANALYTICS_ENABLED=true.
+  analytics:
+    image: ${AERIS_ANALYTICS_IMAGE:-ghcr.io/umami-software/umami:3.5.1}
+    profiles: [analytics]
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: postgresql://umami:${ANALYTICS_DB_PASSWORD:?Set a unique ANALYTICS_DB_PASSWORD in .env}@analytics-database:5432/umami
+      APP_SECRET: ${ANALYTICS_APP_SECRET:?Set a unique ANALYTICS_APP_SECRET in .env}
+      DISABLE_TELEMETRY: "1"
+      DISABLE_UPDATES: "1"
+    depends_on:
+      analytics-database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:3000/api/heartbeat"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  analytics-database:
+    image: docker.io/library/postgres:15-alpine
+    profiles: [analytics]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Set a unique ANALYTICS_DB_PASSWORD in .env}
+    volumes:
+      - analytics-database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami -d umami"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  analytics-proxy:
+    image: docker.io/library/nginx:1.30-alpine
+    profiles: [analytics]
+    restart: unless-stopped
+    command: ["nginx", "-c", "/etc/nginx/analytics.conf", "-g", "daemon off;"]
+    environment:
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+      NGINX_ENVSUBST_FILTER: '^AERIS_ANALYTICS_PROXY_'
+      AERIS_ANALYTICS_PROXY_PORTAL_URL: ${APP_URL:?Set APP_URL in .env}
+    ports:
+      - "${AERIS_BIND_ADDRESS:-127.0.0.1}:${AERIS_ANALYTICS_PORT:-8090}:8080"
+    volumes:
+      - ./analytics-proxy/analytics.conf.template:/etc/nginx/templates/analytics.conf.template:ro
+      - ./analytics-proxy/public:/usr/share/nginx/aeris:ro
+    depends_on:
+      analytics:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/aeris/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   storage:
   database:
+  analytics-database:

@@ -20,6 +20,7 @@ class ConvenienceScriptsTest(unittest.TestCase):
                      "setup.sh", "start.sh", "stop.sh"):
             shutil.copy2(ROOT / name, self.root / name)
         shutil.copytree(ROOT / "scripts", self.root / "scripts")
+        shutil.copytree(ROOT / "analytics-proxy", self.root / "analytics-proxy")
         binary = self.root / "bin"
         binary.mkdir()
         docker = binary / "docker"
@@ -47,7 +48,7 @@ if "config" in args or args == ["compose", "version"]:
 if os.environ.get("DOCKER_FAIL_ON") == "migration" and "migrate" in args:
     print("Simulated migration failure", file=sys.stderr)
     sys.exit(42)
-if "up" in args and "--wait" in args and args[-1] not in ("database", "portal"):
+if "up" in args and "--wait" in args and args[-1] not in ("database", "portal", "analytics-proxy"):
     print("Background service has no healthcheck configured", file=sys.stderr)
     sys.exit(42)
 if "ps" in args and "--quiet" in args:
@@ -82,11 +83,15 @@ if args[:2] == ["inspect", "--format"]:
         return result
 
     def setup_answers(self, **overrides):
-        names = [
-            "mode", "title", "url", "image", "bind", "http", "https",
-            "save", "start",
-        ]
-        return [overrides.get(name, "false" if name == "start" else "") for name in names]
+        names = ["mode", "title", "url", "image", "bind", "http", "https", "analytics"]
+        if overrides.get("analytics") == "true":
+            names += ["analytics_url", "analytics_port"]
+        names += ["save", "start"]
+        answers = []
+        for name in names:
+            value = overrides.get(name, "false" if name == "start" else "")
+            answers.extend(value if isinstance(value, list) else [value])
+        return answers
 
     def settings(self):
         result = subprocess.run(
@@ -116,6 +121,52 @@ if args[:2] == ["inspect", "--format"]:
         for key in ("APP_KEY", "DB_PASSWORD", "MARIADB_ROOT_PASSWORD"):
             self.assertNotIn(settings[key], result.stdout + result.stderr)
         self.assertEqual([], self.runtime_calls())
+
+    def test_analytics_is_disabled_by_default_but_its_secrets_are_generated(self):
+        self.run_script("setup.sh", self.setup_answers())
+        settings = self.settings()
+        self.assertEqual("false", settings["AERIS_ANALYTICS_ENABLED"])
+        self.assertEqual("", settings["AERIS_ANALYTICS_URL"])
+        secrets = [settings[key] for key in ("ANALYTICS_DB_PASSWORD", "ANALYTICS_APP_SECRET", "AERIS_ANALYTICS_PASSWORD")]
+        self.assertEqual(3, len(set(secrets)))
+        self.assertTrue(all(len(secret) == 64 for secret in secrets))
+        self.run_script("start.sh")
+        for call in self.runtime_calls():
+            self.assertNotIn("analytics-proxy", call)
+            self.assertNotIn("--profile", call)
+
+    def test_enabling_analytics_validates_hostname_and_starts_the_profile(self):
+        result = self.run_script("setup.sh", self.setup_answers(
+            url="https://portal.example.com", analytics="true",
+            analytics_url=["http://analytics.example.com", "https://analytics.example.com:8443",
+                           "https://203.0.113.10", "https://PORTAL.example.com", "https://analytics.example.com/"],
+            analytics_port=["8080", "8090"],
+            start="true",
+        ))
+        self.assertEqual(4, result.stdout.count("Enter an HTTPS hostname without a port or path"))
+        self.assertIn("The analytics port must differ", result.stdout)
+        settings = self.settings()
+        self.assertEqual("true", settings["AERIS_ANALYTICS_ENABLED"])
+        self.assertEqual("https://analytics.example.com", settings["AERIS_ANALYTICS_PUBLIC_URL"])
+        self.assertEqual("http://analytics:3000", settings["AERIS_ANALYTICS_URL"])
+        self.assertEqual("8090", settings["AERIS_ANALYTICS_PORT"])
+        for key in ("ANALYTICS_DB_PASSWORD", "ANALYTICS_APP_SECRET", "AERIS_ANALYTICS_PASSWORD"):
+            self.assertNotIn(settings[key], result.stdout + result.stderr)
+        calls = self.runtime_calls()
+        self.assertEqual(["up", "-d", "--wait", "portal"], calls[3][-4:])
+        self.assertEqual(["up", "-d", "--wait", "analytics-proxy"], calls[4][-4:])
+        for call in calls[1:]:
+            if call[0] == "compose":
+                self.assertIn("analytics", call[call.index("--profile") + 1:call.index("--profile") + 2])
+        self.assertIn("Analytics is served on port 8090 for https://analytics.example.com", result.stdout)
+        original = self.settings()
+        self.run_script("setup.sh", self.setup_answers(analytics="false"))
+        updated = self.settings()
+        self.assertEqual("", updated["AERIS_ANALYTICS_URL"])
+        for key in ("ANALYTICS_DB_PASSWORD", "ANALYTICS_APP_SECRET", "AERIS_ANALYTICS_PASSWORD"):
+            self.assertEqual(original[key], updated[key])
+        self.run_script("stop.sh")
+        self.assertEqual(["--profile", "analytics", "stop"], self.runtime_calls()[-1][-3:])
 
     def test_rerun_preserves_secrets_and_unrelated_settings_and_quotes_title(self):
         self.run_script("setup.sh", self.setup_answers())

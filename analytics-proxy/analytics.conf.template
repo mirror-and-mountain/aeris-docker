@@ -1,0 +1,86 @@
+user nginx;
+error_log /dev/stderr warn;
+pid /var/run/nginx.pid;
+
+events {}
+
+http {
+    access_log off;
+    server_tokens off;
+    include /etc/nginx/mime.types;
+    client_max_body_size 5m;
+
+    # Resolve containers per request so the proxy can start before the portal.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    map "${AERIS_ANALYTICS_PROXY_PORTAL_URL}" $aeris_portal_authority {
+        "~^https://(?<authority>[^/]+)/?$" $authority;
+    }
+
+    # Aeris owns accounts, websites and sign-in; the dashboard only reports.
+    map "$request_method:$uri" $aeris_blocked {
+        default 0;
+        "~*^[A-Z]+:(/teams/[^/]+)?/api/(auth/login|me/password|me/api-keys|admin)(/|$)" 1;
+        "~*^(?!GET:(/teams/[^/]+)?/api/2fa/status/?$)[A-Z]+:(/teams/[^/]+)?/api/2fa(/|$)" 1;
+        "~*^[A-Z]+:(/teams/[^/]+)?/api/teams/join(/|$)" 1;
+        "~*^(POST|PUT|PATCH|DELETE):(/teams/[^/]+)?/api/(users|teams)(/|$)" 1;
+        "~*^(POST|PUT|PATCH|DELETE):(/teams/[^/]+)?/api/websites/?$" 1;
+        "~*^(POST|PUT|PATCH|DELETE):(/teams/[^/]+)?/api/websites/[^/]+/?$" 1;
+        "~*^[A-Z]+:(/teams/[^/]+)?/api/websites/[^/]+/(reset|transfer)(/|$)" 1;
+        "~*^[A-Z]+:/mcp(/|$)" 1;
+    }
+
+    server {
+        listen 8080;
+
+        location = /aeris/health {
+            default_type text/plain;
+            return 200 "ok\n";
+        }
+
+        location = /aeris/sign-in {
+            root /usr/share/nginx/aeris;
+            default_type text/html;
+            try_files /sign-in.html =404;
+            add_header Cache-Control "no-store" always;
+            add_header Content-Security-Policy "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+            add_header Referrer-Policy "no-referrer" always;
+        }
+
+        location ~ ^/aeris/(sign-in\.(?:js|css))$ {
+            root /usr/share/nginx/aeris;
+            try_files /$1 =404;
+            add_header Cache-Control "no-cache" always;
+        }
+
+        location = /aeris/redeem {
+            if ($request_method != POST) { return 405; }
+            set $aeris_portal https://portal:8443;
+            proxy_pass_request_headers off;
+            proxy_set_header Host $aeris_portal_authority;
+            proxy_set_header Content-Type application/json;
+            proxy_set_header Accept application/json;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_pass $aeris_portal/analytics/redeem;
+        }
+
+        location = /aeris/portal {
+            return 302 ${AERIS_ANALYTICS_PROXY_PORTAL_URL};
+        }
+
+        # Expired dashboard sessions return to the portal to sign in again.
+        location ~* ^/(login|logout)(/|$) {
+            return 302 ${AERIS_ANALYTICS_PROXY_PORTAL_URL};
+        }
+
+        location / {
+            if ($aeris_blocked) { return 403; }
+            set $aeris_analytics http://analytics:3000;
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_http_version 1.1;
+            proxy_pass $aeris_analytics;
+        }
+    }
+}

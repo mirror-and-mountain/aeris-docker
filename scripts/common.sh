@@ -48,8 +48,14 @@ select_mode() {
 }
 
 compose() {
+    local profiles=()
+    ! analytics_enabled || profiles=(--profile analytics)
     docker compose --project-directory "$ROOT" --env-file "$ENV_FILE" \
-        -f "$ROOT/compose.yaml" -f "$ROOT/compose.$MODE.yaml" "$@"
+        -f "$ROOT/compose.yaml" -f "$ROOT/compose.$MODE.yaml" ${profiles[@]+"${profiles[@]}"} "$@"
+}
+
+analytics_enabled() {
+    [[ "$(setting AERIS_ANALYTICS_ENABLED false)" == true ]]
 }
 
 require_settings() {

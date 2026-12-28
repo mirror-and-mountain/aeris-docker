@@ -8,5 +8,6 @@ require_compose
 require_settings
 select_mode "${1-}"
 printf 'Stopping Aeris (%s), keeping containers and data...\n' "$MODE"
-compose stop
+# Include analytics so disabling it later still stops containers started earlier.
+compose --profile analytics stop
 printf 'Aeris stopped. Start again with ./start.sh.\n'
